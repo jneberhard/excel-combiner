@@ -266,6 +266,68 @@
       white-space: nowrap;
     }
 
+    .preview {
+      display: grid;
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .preview-card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfa;
+      overflow: hidden;
+    }
+
+    .preview-title {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .preview-title span {
+      color: var(--muted);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .table-wrap {
+      overflow: auto;
+      max-height: 260px;
+    }
+
+    table {
+      width: 100%;
+      min-width: 620px;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th,
+    td {
+      max-width: 220px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: #e7ece9;
+      color: var(--text);
+      font-weight: 700;
+      z-index: 1;
+    }
+
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -366,6 +428,7 @@
 
         <div id="status" class="status" role="status">Select `.xlsx` files to begin.</div>
         <div id="fileList" class="file-list" aria-label="Selected files"></div>
+        <div id="preview" class="preview" aria-label="File previews"></div>
       </section>
     </div>
   </main>
@@ -381,11 +444,13 @@
     const revenueColumn = document.getElementById("revenueColumn");
     const statusEl = document.getElementById("status");
     const fileList = document.getElementById("fileList");
+    const preview = document.getElementById("preview");
     const fileCount = document.getElementById("fileCount");
     const rowCount = document.getElementById("rowCount");
     const duplicateCount = document.getElementById("duplicateCount");
 
     let selectedFiles = [];
+    let previewRequestId = 0;
 
     function isExcelFile(file) {
       const name = file.name.toLowerCase();
@@ -406,6 +471,7 @@
       duplicateCount.textContent = "0";
       combineButton.disabled = selectedFiles.length === 0;
       clearButton.disabled = selectedFiles.length === 0;
+      preview.innerHTML = "";
 
       fileList.innerHTML = selectedFiles.map((file) => {
         const kb = Math.max(1, Math.round(file.size / 1024));
@@ -428,6 +494,16 @@
         '"': "&quot;",
         "'": "&#39;"
       })[char]);
+    }
+
+    function formatCellValue(value) {
+      if (value instanceof Date) {
+        return value.toLocaleDateString();
+      }
+      if (value === undefined || value === null) {
+        return "";
+      }
+      return String(value);
     }
 
     function normalizeRowValue(value) {
@@ -505,6 +581,110 @@
           return aName.localeCompare(bName);
         });
       renderSelectedFiles();
+      renderPreview();
+    }
+
+    async function getWorkbookPreview(file) {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: "array", cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        return {
+          fileName: file.webkitRelativePath || file.name,
+          sheetName: "No sheets",
+          rows: []
+        };
+      }
+
+      const sheet = workbook.Sheets[firstSheetName];
+      const rows = XLSX.utils.sheet_to_json(sheet, {
+        header: 1,
+        defval: "",
+        blankrows: false
+      }).slice(0, 6);
+
+      return {
+        fileName: file.webkitRelativePath || file.name,
+        sheetName: firstSheetName,
+        rows
+      };
+    }
+
+    function renderPreviewCard(previewData) {
+      const columnCount = Math.max(...previewData.rows.map((row) => row.length), 0);
+      const headers = previewData.rows[0] || [];
+      const sampleRows = previewData.rows.slice(1);
+
+      if (!columnCount) {
+        return `
+          <div class="preview-card">
+            <div class="preview-title">
+              <strong>${escapeHtml(previewData.fileName)}</strong>
+              <span>${escapeHtml(previewData.sheetName)}</span>
+            </div>
+            <div class="status">No preview rows found.</div>
+          </div>
+        `;
+      }
+
+      const headerHtml = Array.from({ length: columnCount }, (_, index) => {
+        const columnLetter = XLSX.utils.encode_col(index);
+        const value = formatCellValue(headers[index]) || `(Column ${columnLetter})`;
+        return `<th>${escapeHtml(columnLetter)}: ${escapeHtml(value)}</th>`;
+      }).join("");
+
+      const bodyHtml = sampleRows.map((row) => {
+        const cells = Array.from({ length: columnCount }, (_, index) => (
+          `<td title="${escapeHtml(formatCellValue(row[index]))}">${escapeHtml(formatCellValue(row[index]))}</td>`
+        )).join("");
+        return `<tr>${cells}</tr>`;
+      }).join("");
+
+      return `
+        <div class="preview-card">
+          <div class="preview-title">
+            <strong>${escapeHtml(previewData.fileName)}</strong>
+            <span>${escapeHtml(previewData.sheetName)}</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>${headerHtml}</tr></thead>
+              <tbody>${bodyHtml || `<tr><td colspan="${columnCount}">No sample rows found.</td></tr>`}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    async function renderPreview() {
+      const requestId = previewRequestId + 1;
+      previewRequestId = requestId;
+
+      if (!selectedFiles.length) {
+        preview.innerHTML = "";
+        return;
+      }
+
+      preview.innerHTML = '<div class="status">Loading header and sample row preview...</div>';
+
+      try {
+        const previewFiles = selectedFiles.slice(0, 5);
+        const previews = await Promise.all(previewFiles.map(getWorkbookPreview));
+
+        if (requestId !== previewRequestId) {
+          return;
+        }
+
+        const extraCount = selectedFiles.length - previewFiles.length;
+        preview.innerHTML = previews.map(renderPreviewCard).join("") +
+          (extraCount > 0 ? `<div class="status">Showing previews for the first 5 files. ${extraCount} more file${extraCount === 1 ? "" : "s"} selected.</div>` : "");
+      } catch (error) {
+        console.error(error);
+        if (requestId === previewRequestId) {
+          preview.innerHTML = "";
+          setStatus(`Could not preview files: ${error.message}`, true);
+        }
+      }
     }
 
     async function readWorkbookRows(file) {
@@ -662,6 +842,7 @@
 
     clearButton.addEventListener("click", () => {
       selectedFiles = [];
+      previewRequestId += 1;
       fileInput.value = "";
       renderSelectedFiles();
     });
