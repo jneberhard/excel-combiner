@@ -9,6 +9,7 @@ A small browser app for combining Excel `.xlsx` files into one workbook.
 - Skips prior output files that start with `combined_output` or `combined_ouput`.
 - Adds a `Source File` column.
 - Removes duplicate rows while ignoring the `Source File` column.
+- Optionally combines matching items by column A, sums quantity from column C, sums revenue from column K, and adds an average revenue column.
 - Downloads the combined file with the name you choose.
 
 The web app runs in the browser, so files are not uploaded to a server.

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Excel Combiner</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <style>
     :root {
@@ -48,8 +49,23 @@
       padding: 18px 0 0;
     }
 
+    .app-title {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 12px;
+    }
+
+    .app-icon {
+      width: 64px;
+      height: 64px;
+      flex: 0 0 64px;
+      border-radius: 12px;
+      box-shadow: 0 10px 24px rgba(15, 118, 110, 0.2);
+    }
+
     h1 {
-      margin: 0 0 12px;
+      margin: 0;
       font-size: clamp(34px, 5vw, 60px);
       line-height: 1;
       letter-spacing: 0;
@@ -112,6 +128,35 @@
       gap: 12px;
       margin-top: 18px;
       align-items: end;
+    }
+
+    .options {
+      display: grid;
+      gap: 14px;
+      margin-top: 18px;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfa;
+    }
+
+    .option-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .mode-choice {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.35;
+    }
+
+    .mode-choice input {
+      margin-top: 2px;
     }
 
     label {
@@ -239,6 +284,7 @@
       }
 
       .controls,
+      .option-row,
       .summary {
         grid-template-columns: 1fr;
       }
@@ -249,7 +295,10 @@
   <main>
     <div class="shell">
       <section class="intro" aria-labelledby="page-title">
-        <h1 id="page-title">Excel Combiner</h1>
+        <div class="app-title">
+          <img class="app-icon" src="favicon.svg" alt="" width="64" height="64">
+          <h1 id="page-title">Excel Combiner</h1>
+        </div>
         <p>Choose a folder or select multiple Excel files, remove duplicate rows, and download one combined workbook.</p>
         <p class="privacy">Files are processed in your browser. They are not uploaded to Vercel or stored online.</p>
       </section>
@@ -269,6 +318,31 @@
             <input id="outputName" type="text" value="combined_output.xlsx">
           </label>
           <button id="combineButton" type="button" disabled>Combine</button>
+        </div>
+
+        <div class="options" aria-label="Combine options">
+          <label class="mode-choice">
+            <input type="radio" name="combineMode" value="exact" checked>
+            Remove exact duplicate rows
+          </label>
+          <label class="mode-choice">
+            <input type="radio" name="combineMode" value="item">
+            Combine matching items and summarize quantity and revenue
+          </label>
+          <div class="option-row">
+            <label for="itemColumn">
+              Item column
+              <input id="itemColumn" type="text" value="A" maxlength="3">
+            </label>
+            <label for="quantityColumn">
+              Quantity column
+              <input id="quantityColumn" type="text" value="C" maxlength="3">
+            </label>
+            <label for="revenueColumn">
+              Revenue column
+              <input id="revenueColumn" type="text" value="K" maxlength="3">
+            </label>
+          </div>
         </div>
 
         <div class="summary" aria-label="Processing summary">
@@ -302,6 +376,9 @@
     const combineButton = document.getElementById("combineButton");
     const clearButton = document.getElementById("clearButton");
     const outputName = document.getElementById("outputName");
+    const itemColumn = document.getElementById("itemColumn");
+    const quantityColumn = document.getElementById("quantityColumn");
+    const revenueColumn = document.getElementById("revenueColumn");
     const statusEl = document.getElementById("status");
     const fileList = document.getElementById("fileList");
     const fileCount = document.getElementById("fileCount");
@@ -363,6 +440,57 @@
       return String(value).trim();
     }
 
+    function normalizeKey(value) {
+      return normalizeRowValue(value).toLowerCase();
+    }
+
+    function toNumber(value) {
+      if (typeof value === "number") {
+        return Number.isFinite(value) ? value : 0;
+      }
+
+      const cleaned = String(value ?? "")
+        .replace(/[$,%\s,]/g, "")
+        .replace(/^\((.*)\)$/, "-$1");
+      const parsed = Number(cleaned);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function columnLetterToIndex(columnLetter) {
+      const letters = columnLetter.trim().toUpperCase();
+      if (!/^[A-Z]+$/.test(letters)) {
+        return -1;
+      }
+
+      return letters.split("").reduce((total, letter) => (
+        total * 26 + letter.charCodeAt(0) - 64
+      ), 0) - 1;
+    }
+
+    function getHeaderByColumn(headers, columnLetter, columnName) {
+      const index = columnLetterToIndex(columnLetter);
+      if (index < 0 || index >= headers.length) {
+        throw new Error(`${columnName} column ${columnLetter.toUpperCase()} was not found in the workbook.`);
+      }
+      return headers[index];
+    }
+
+    function getCombineMode() {
+      return document.querySelector('input[name="combineMode"]:checked').value;
+    }
+
+    function uniqueHeader(headers, baseName) {
+      if (!headers.includes(baseName)) {
+        return baseName;
+      }
+
+      let counter = 2;
+      while (headers.includes(`${baseName} ${counter}`)) {
+        counter += 1;
+      }
+      return `${baseName} ${counter}`;
+    }
+
     function makeFileName(value) {
       const cleaned = value.trim() || "combined_output.xlsx";
       return cleaned.toLowerCase().endsWith(".xlsx") ? cleaned : `${cleaned}.xlsx`;
@@ -395,6 +523,72 @@
       }));
     }
 
+    function removeExactDuplicates(allRows, headers) {
+      const compareHeaders = headers.filter((header) => header !== "Source File");
+      const seen = new Set();
+      const rows = [];
+      let duplicates = 0;
+
+      allRows.forEach((row) => {
+        const key = JSON.stringify(compareHeaders.map((header) => normalizeRowValue(row[header])));
+        if (seen.has(key)) {
+          duplicates += 1;
+          return;
+        }
+        seen.add(key);
+        rows.push(row);
+      });
+
+      return { rows, headers, duplicates };
+    }
+
+    function combineMatchingItems(allRows, headers) {
+      const itemHeader = getHeaderByColumn(headers, itemColumn.value, "Item");
+      const quantityHeader = getHeaderByColumn(headers, quantityColumn.value, "Quantity");
+      const revenueHeader = getHeaderByColumn(headers, revenueColumn.value, "Revenue");
+      const averageHeader = uniqueHeader(headers, `Average ${revenueHeader}`);
+      const countHeader = uniqueHeader([...headers, averageHeader], "Combined Row Count");
+      const outputHeaders = [...headers, averageHeader, countHeader];
+      const groups = new Map();
+
+      allRows.forEach((row) => {
+        const groupKey = normalizeKey(row[itemHeader]);
+        if (!groups.has(groupKey)) {
+          groups.set(groupKey, {
+            row: { ...row },
+            quantityTotal: 0,
+            revenueTotal: 0,
+            revenueCount: 0,
+            rowCount: 0,
+            sourceFiles: new Set()
+          });
+        }
+
+        const group = groups.get(groupKey);
+        group.quantityTotal += toNumber(row[quantityHeader]);
+        const revenue = toNumber(row[revenueHeader]);
+        group.revenueTotal += revenue;
+        group.revenueCount += normalizeRowValue(row[revenueHeader]) === "" ? 0 : 1;
+        group.rowCount += 1;
+        group.sourceFiles.add(row["Source File"]);
+      });
+
+      const rows = Array.from(groups.values()).map((group) => {
+        group.row[quantityHeader] = group.quantityTotal;
+        group.row[revenueHeader] = group.revenueTotal;
+        group.row[averageHeader] = group.revenueCount ? group.revenueTotal / group.revenueCount : 0;
+        group.row[countHeader] = group.rowCount;
+        group.row["Source File"] = Array.from(group.sourceFiles).join(", ");
+        return group.row;
+      });
+
+      return {
+        rows,
+        headers: outputHeaders,
+        duplicates: allRows.length - rows.length
+      };
+    }
+
     async function combineFiles() {
       if (!selectedFiles.length) {
         return;
@@ -419,33 +613,24 @@
         }
 
         const headers = Array.from(headerSet);
-        const compareHeaders = headers.filter((header) => header !== "Source File");
-        const seen = new Set();
-        const uniqueRows = [];
+        const result = getCombineMode() === "item"
+          ? combineMatchingItems(allRows, headers)
+          : removeExactDuplicates(allRows, headers);
+        duplicates = result.duplicates;
 
-        allRows.forEach((row) => {
-          const key = JSON.stringify(compareHeaders.map((header) => normalizeRowValue(row[header])));
-          if (seen.has(key)) {
-            duplicates += 1;
-            return;
-          }
-          seen.add(key);
-          uniqueRows.push(row);
-        });
-
-        if (!uniqueRows.length) {
+        if (!result.rows.length) {
           setStatus("No rows found in the selected files.", true);
           return;
         }
 
-        const worksheet = XLSX.utils.json_to_sheet(uniqueRows, { header: headers });
+        const worksheet = XLSX.utils.json_to_sheet(result.rows, { header: result.headers });
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Combined");
         XLSX.writeFile(workbook, makeFileName(outputName.value));
 
         rowCount.textContent = totalRows.toLocaleString();
         duplicateCount.textContent = duplicates.toLocaleString();
-        setStatus(`Done. Combined ${uniqueRows.length.toLocaleString()} unique row${uniqueRows.length === 1 ? "" : "s"}.`);
+        setStatus(`Done. Created ${result.rows.length.toLocaleString()} output row${result.rows.length === 1 ? "" : "s"}.`);
       } catch (error) {
         console.error(error);
         setStatus(`Could not combine files: ${error.message}`, true);
