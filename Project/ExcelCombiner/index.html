@@ -271,6 +271,9 @@
       display: grid;
       gap: 14px;
       margin-top: 18px;
+      max-height: 720px;
+      overflow-y: auto;
+      padding-right: 4px;
     }
 
     .preview-card {
@@ -783,19 +786,16 @@
         return;
       }
 
-      preview.innerHTML = '<div class="status">Loading header and sample row preview...</div>';
+      preview.innerHTML = '<div class="status">Loading header and sample row preview for all selected files...</div>';
 
       try {
-        const previewFiles = selectedFiles.slice(0, 5);
-        const previews = await Promise.all(previewFiles.map(getWorkbookPreview));
+        const previews = await Promise.all(selectedFiles.map(getWorkbookPreview));
 
         if (requestId !== previewRequestId) {
           return;
         }
 
-        const extraCount = selectedFiles.length - previewFiles.length;
-        preview.innerHTML = previews.map(renderPreviewCard).join("") +
-          (extraCount > 0 ? `<div class="status">Showing previews for the first 5 files. ${extraCount} more file${extraCount === 1 ? "" : "s"} selected.</div>` : "");
+        preview.innerHTML = previews.map(renderPreviewCard).join("");
       } catch (error) {
         console.error(error);
         if (requestId === previewRequestId) {
