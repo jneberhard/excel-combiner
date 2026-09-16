@@ -395,6 +395,7 @@
           <label for="worksheetSelect">
             Worksheet to combine
             <select id="worksheetSelect" disabled>
+              <option value="">Choose a worksheet...</option>
               <option value="__first__">First worksheet in each file</option>
             </select>
           </label>
@@ -458,7 +459,7 @@
     const duplicateCount = document.getElementById("duplicateCount");
 
     let selectedFiles = [];
-    let workbookCache = new Map();
+    let workbookInfoCache = new Map();
     let previewRequestId = 0;
     let worksheetRequestId = 0;
 
@@ -475,12 +476,20 @@
       statusEl.classList.toggle("error", isError);
     }
 
+    function hasWorksheetChoice() {
+      return selectedFiles.length > 0 && worksheetSelect.value !== "";
+    }
+
+    function updateControls() {
+      clearButton.disabled = selectedFiles.length === 0;
+      combineButton.disabled = !hasWorksheetChoice();
+    }
+
     function renderSelectedFiles() {
       fileCount.textContent = selectedFiles.length;
       rowCount.textContent = "0";
       duplicateCount.textContent = "0";
-      combineButton.disabled = selectedFiles.length === 0;
-      clearButton.disabled = selectedFiles.length === 0;
+      updateControls();
       worksheetSelect.disabled = selectedFiles.length === 0;
       preview.innerHTML = "";
 
@@ -491,7 +500,7 @@
       }).join("");
 
       if (selectedFiles.length) {
-        setStatus(`${selectedFiles.length} Excel file${selectedFiles.length === 1 ? "" : "s"} ready to combine.`);
+        setStatus(`${selectedFiles.length} Excel file${selectedFiles.length === 1 ? "" : "s"} selected. Choose a worksheet to preview and combine.`);
       } else {
         setStatus("Select `.xlsx` files to begin.");
       }
@@ -591,21 +600,38 @@
       ].join("|");
     }
 
-    async function getWorkbook(file) {
+    async function getWorkbookInfo(file) {
       const key = getFileCacheKey(file);
-      if (!workbookCache.has(key)) {
+      if (!workbookInfoCache.has(key)) {
         const buffer = await file.arrayBuffer();
-        workbookCache.set(key, XLSX.read(buffer, { type: "array", cellDates: true }));
+        workbookInfoCache.set(key, XLSX.read(buffer, {
+          type: "array",
+          bookSheets: true
+        }));
       }
-      return workbookCache.get(key);
+      return workbookInfoCache.get(key);
     }
 
-    function getSelectedSheetName(file, workbook) {
-      if (worksheetSelect.value === "__first__") {
-        return workbook.SheetNames[0];
+    async function getWorkbookForSheet(file, sheetName, sheetRows) {
+      const buffer = await file.arrayBuffer();
+      return XLSX.read(buffer, {
+        type: "array",
+        cellDates: true,
+        sheets: sheetName,
+        sheetRows
+      });
+    }
+
+    function getSelectedSheetName(file, workbookInfo) {
+      if (!worksheetSelect.value) {
+        return null;
       }
 
-      if (!workbook.SheetNames.includes(worksheetSelect.value)) {
+      if (worksheetSelect.value === "__first__") {
+        return workbookInfo.SheetNames[0];
+      }
+
+      if (!workbookInfo.SheetNames.includes(worksheetSelect.value)) {
         throw new Error(`Worksheet "${worksheetSelect.value}" was not found in ${file.name}.`);
       }
 
@@ -613,7 +639,7 @@
     }
 
     function pickFiles(fileListValue) {
-      workbookCache = new Map();
+      workbookInfoCache = new Map();
       selectedFiles = Array.from(fileListValue)
         .filter(isExcelFile)
         .sort((a, b) => {
@@ -631,10 +657,11 @@
       worksheetRequestId = requestId;
       const previousValue = worksheetSelect.value;
 
-      worksheetSelect.innerHTML = '<option value="__first__">First worksheet in each file</option>';
+      worksheetSelect.innerHTML = '<option value="">Choose a worksheet...</option><option value="__first__">First worksheet in each file</option>';
 
       if (!selectedFiles.length) {
         worksheetSelect.disabled = true;
+        updateControls();
         return;
       }
 
@@ -643,11 +670,11 @@
       try {
         const sheetNames = new Set();
         for (const file of selectedFiles) {
-          const workbook = await getWorkbook(file);
-          workbook.SheetNames.forEach((sheetName) => sheetNames.add(sheetName));
+          const workbookInfo = await getWorkbookInfo(file);
+          workbookInfo.SheetNames.forEach((sheetName) => sheetNames.add(sheetName));
         }
 
-        if (requestId !== previewRequestId) {
+        if (requestId !== worksheetRequestId) {
           return;
         }
 
@@ -663,6 +690,7 @@
         }
 
         worksheetSelect.disabled = false;
+        updateControls();
       } catch (error) {
         console.error(error);
         setStatus(`Could not read worksheet names: ${error.message}`, true);
@@ -670,8 +698,8 @@
     }
 
     async function getWorkbookPreview(file) {
-      const workbook = await getWorkbook(file);
-      const sheetName = getSelectedSheetName(file, workbook);
+      const workbookInfo = await getWorkbookInfo(file);
+      const sheetName = getSelectedSheetName(file, workbookInfo);
       if (!sheetName) {
         return {
           fileName: file.webkitRelativePath || file.name,
@@ -680,6 +708,7 @@
         };
       }
 
+      const workbook = await getWorkbookForSheet(file, sheetName, 6);
       const sheet = workbook.Sheets[sheetName];
       const rows = XLSX.utils.sheet_to_json(sheet, {
         header: 1,
@@ -749,6 +778,11 @@
         return;
       }
 
+      if (!hasWorksheetChoice()) {
+        preview.innerHTML = '<div class="status">Choose a worksheet to load the header and sample row preview.</div>';
+        return;
+      }
+
       preview.innerHTML = '<div class="status">Loading header and sample row preview...</div>';
 
       try {
@@ -772,12 +806,13 @@
     }
 
     async function readWorkbookRows(file) {
-      const workbook = await getWorkbook(file);
-      const sheetName = getSelectedSheetName(file, workbook);
+      const workbookInfo = await getWorkbookInfo(file);
+      const sheetName = getSelectedSheetName(file, workbookInfo);
       if (!sheetName) {
         return [];
       }
 
+      const workbook = await getWorkbookForSheet(file, sheetName);
       const sheet = workbook.Sheets[sheetName];
       const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
       return rows.map((row) => ({
@@ -853,7 +888,8 @@
     }
 
     async function combineFiles() {
-      if (!selectedFiles.length) {
+      if (!hasWorksheetChoice()) {
+        setStatus("Choose a worksheet before combining.", true);
         return;
       }
 
@@ -898,7 +934,7 @@
         console.error(error);
         setStatus(`Could not combine files: ${error.message}`, true);
       } finally {
-        combineButton.disabled = selectedFiles.length === 0;
+        updateControls();
       }
     }
 
@@ -921,17 +957,20 @@
       pickFiles(event.dataTransfer.files);
     });
 
-    worksheetSelect.addEventListener("change", renderPreview);
+    worksheetSelect.addEventListener("change", () => {
+      updateControls();
+      renderPreview();
+    });
 
     combineButton.addEventListener("click", combineFiles);
 
     clearButton.addEventListener("click", () => {
       selectedFiles = [];
-      workbookCache = new Map();
+      workbookInfoCache = new Map();
       previewRequestId += 1;
       worksheetRequestId += 1;
       fileInput.value = "";
-      worksheetSelect.innerHTML = '<option value="__first__">First worksheet in each file</option>';
+      worksheetSelect.innerHTML = '<option value="">Choose a worksheet...</option><option value="__first__">First worksheet in each file</option>';
       worksheetSelect.disabled = true;
       renderSelectedFiles();
     });

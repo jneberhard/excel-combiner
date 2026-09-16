@@ -6,6 +6,7 @@ A small browser app for combining Excel `.xlsx` files into one workbook.
 
 - Lets you choose a folder of Excel files or drag files into the page.
 - Lets you choose which worksheet to combine, or use the first worksheet in each file.
+- Waits to load worksheet data until after a worksheet is chosen.
 - Shows the detected header row and sample rows for selected files before combining.
 - Skips temporary Excel files that start with `~$`.
 - Skips prior output files that start with `combined_output` or `combined_ouput`.
