@@ -33,3 +33,7 @@ After that, Vercel will automatically redeploy when you push changes to GitHub.
 ## Desktop Python Version
 
 The original desktop script is still available as `combine_excel.py`.
+
+## Security and privacy
+
+The spreadsheet parser is a locally hosted copy of SheetJS CE 0.20.3 from its official CDN (license in vendor/SHEETJS-LICENSE.txt), so no third-party script is loaded while using the app. Production CSP disallows network requests and framing. The browser rejects selections above 500 files, 50 MB per file or 250 MB total, and worksheet/combined used ranges above five million cells. These are resource guardrails, not a guarantee that all malformed files are safe; use trusted workbook files and split large batches.
